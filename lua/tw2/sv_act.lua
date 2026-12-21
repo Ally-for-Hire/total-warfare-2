@@ -94,11 +94,19 @@ end
 local function Beside(ent, offset) return ent:GetPos() + Turn(offset, ent:GetAngles().y) end
 local WITH_R = 70 -- how far beside a being it walks with it (a guess)
 
--- A standable point under p.
+-- A standable point under p: a floor the Body's own hull fits standing on (not a slab under a low ceiling), over the
+-- navmesh its legs route on (within NAV_BELOW of it), when the map has one. nil when there is none.
+local NAV_BELOW = 32
 local function Ground(p)
 	Tr.start, Tr.endpos, Tr.filter = p + Vector(0, 0, 60), p - Vector(0, 0, 400), nil
 	util.TraceLine(Tr)
-	if Out.Hit and not Out.StartSolid and Out.HitNormal.z > 0.7 then return Out.HitPos end
+	if not (Out.Hit and not Out.StartSolid and Out.HitNormal.z > 0.7) then return end
+	local at = Out.HitPos
+	Hull.start, Hull.endpos = at, at
+	util.TraceHull(Hull)
+	if HullOut.StartSolid or HullOut.Hit then return end
+	if navmesh.IsLoaded() and not navmesh.GetNavArea(at + Vector(0, 0, 16), NAV_BELOW + 16) then return end
+	return at
 end
 
 local Sees = Judge.Sees
