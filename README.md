@@ -32,7 +32,7 @@ The project is written from scratch in Lua, and needs no other addon.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     World([Game world]) --> Senses[Senses and memory]
     Senses --> Mind[Mind<br/>weighs the needs]
     Mind -->|priorities| Body[Body<br/>scores every option]
