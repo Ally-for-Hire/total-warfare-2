@@ -35,7 +35,7 @@ local phase, origin, hunter = "settle", nil, nil
 local stats, notes, woundAt = {}, {}, {}
 local function P(name)
 	stats[name] = stats[name] or { N = 0, Seen = 0, Share = 0, ShareMax = 0, Big = 0, Los = 0, Dist = 0, Kin = 0, KinN = 0,
-		Survive = 0, Urgency = 0, Gait = {}, Wounds = 0, Deaths = 0, Shots = 0, Hits = 0, Break = 0, BreakN = 0, Why = {}, Going = 0, Stalled = 0, StallWhy = {},
+		Survive = 0, Urgency = 0, Gait = {}, Wounds = 0, Deaths = 0, Shots = 0, Hits = 0, Break = 0, BreakN = 0, Why = {}, Empty = 0, Bored = 0, Going = 0, Stalled = 0, StallWhy = {},
 		Hated = 0, Q = { 0, 0, 0, 0 } }
 	return stats[name]
 end
@@ -165,7 +165,7 @@ end
 -- keeps its last TRAP_KEEP samples; the first time a stuck run reaches TRAP_DUMP samples they are written out, and its
 -- samples keep being written until the run ends (TrapLog, at most TRAP_LINES lines).
 local Traps, TrapLog = {}, {}
-local TRAP_KEEP, TRAP_DUMP, TRAP_LINES = 40, 8, 400
+local TRAP_KEEP, TRAP_DUMP, TRAP_LINES = 40, 6, 600
 local function TrapLine(b, w)
 	local r, nxt = b.Route, "none"
 	if r and r.Path and r.Path:IsValid() then
@@ -187,6 +187,13 @@ local function TrapSample(b)
 	t.Ring[#t.Ring + 1] = line
 	if #t.Ring > TRAP_KEEP then table.remove(t.Ring, 1) end
 	if t.Dumping and #TrapLog < TRAP_LINES then TrapLog[#TrapLog + 1] = "  " .. tostring(b) .. " " .. line end
+	-- A goal well above or below a Body standing on the ground: logged, at most 20 samples a Body.
+	local l = b.Legs
+	local g = l and (l.Goal or l.Pos)
+	if g and b:IsOnGround() and math.abs(g.z - b:GetPos().z) > 60 and (t.Off or 0) < 20 and #TrapLog < TRAP_LINES then
+		t.Off = (t.Off or 0) + 1
+		TrapLog[#TrapLog + 1] = "  " .. tostring(b) .. " goal off level: " .. line
+	end
 	if w and w.Chose and w.Chose:find("^Stuck") then
 		if t.Run == 0 then t.From = b:GetPos() end
 		t.Run = t.Run + 1
@@ -237,10 +244,11 @@ local function Sample()
 		local gait = b.Legs and b.Legs.Key:match("^[%a_]+") or "stay"
 		st.Gait[gait] = (st.Gait[gait] or 0) + 1
 		if w then
-			local top, tk = 0, 1
-			for k = 1, #w do if w[k] > top then top, tk = w[k], k end end
-			local why = TW2.Core.PRIORITIES[tk]
+			local why = TW2.Core.Leading(w)
 			st.Why[why] = (st.Why[why] or 0) + 1
+			-- How often the mind held no need at its last thought, and how bored it was.
+			if #(b.Needs or {}) == 0 then st.Empty = st.Empty + 1 end
+			st.Bored = st.Bored + b.Meters.Boredom
 		end
 		local near = math.huge
 		for _, o in ipairs(bodies) do
@@ -286,6 +294,7 @@ local function Report()
 		table.sort(gait) table.sort(why)
 		out[#out + 1] = ("%s: samples %d; survive %.2f, urgency %.1f; nearest packmate %.0f u; top priority: %s; gait: %s"):format(
 			name, st.N, st.Survive / n, st.Urgency / n, st.Kin / math.max(st.KinN, 1), table.concat(why, ", "), table.concat(gait, ", "))
+		out[#out + 1] = ("  queue empty in %.1f%% of samples; boredom %.2f"):format(100 * st.Empty / n, st.Bored / n)
 		if name:find("^hunt") then
 			out[#out + 1] = ("  on the hunter's screen %.1f%% of samples (share when on it: mean %.4f, max %.4f; >= 1%% of the screen %.1f%%); hunter has a line to it %.1f%%; distance %.0f u"):format(
 				100 * st.Seen / n, st.Share / math.max(st.Seen, 1), st.ShareMax, 100 * st.Big / n, 100 * st.Los / n, st.Dist / n)

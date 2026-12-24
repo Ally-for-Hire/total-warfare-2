@@ -47,7 +47,7 @@ for i, name in ipairs(Core.CONTEXT) do Core.CONTEXT_INDEX[name] = i end
 Core.BOREDOM_S = 30
 local FIRE, COOL_S = 0.6, 5
 Core.SOCIAL, Core.NOVEL = 3, 0.3
-local WANT_W, BORED_W, EXPLORE, TEMP = 2, 1, 0.15, 0.05
+local WANT_W, BORED_W, TEMP = 2, 1, 0.05
 local SENSE_K = 1 -- a sensation felt h times in the steps it remembers is felt 1 / (1 + K h) as much
 -- The Judge (Core.Verdict): the net change a Body made in one step, to the world (props and devices it moved, Core.Moved)
 -- and to others of its kind (what they felt of it, KIN times the world's weight), less KIN_HARM per damage / 100 it did
@@ -62,7 +62,7 @@ Core.LIFE_W = 8
 -- Staying alive comes first: survival is worth the danger it stands in times how much escape weighs (Core.Urgency),
 -- plus the harm it has learned to expect in situations like this (LIFE_W per damage / 100). Every other priority is
 -- worth the net change the Judge has rated it bringing in situations like this, Boredom pulling toward change when
--- stagnant and stillness when on fire, and a little curiosity for what it has seldom put first. The needs it holds are a
+-- stagnant and away from it when on fire. The needs it holds are a
 -- queue (Core.Priorities): each stays until its pull is spent or one far stronger takes its place ahead of it (OVERTAKE),
 -- and the body's attention is shared among them, the front most. OVERTAKE is a guess. The body then does what serves them
 -- best (Core.Decide); what it already does keeps the edge of costing nothing to turn onto or get under way on, and of
@@ -307,10 +307,13 @@ function Core.Dodged(danger, speed) return danger * (1 - Core.DODGE * max(0, min
 
 --- How much getting out of danger weighs against everything else: ESCAPE_W always, more as health runs low (h, its
 --- share of full health, LOW_W more at none) and more for damage taken lately (loss, as damage / 100 weighed by how
---- recently it is remembered, FAST_W more each). All three are guesses.
+--- recently it is remembered, FAST_W more each). All three are guesses. threat (0..1, default 1): how surely something
+--- threatens it now. With no threat there is nothing to get out of, however hurt it is: an injury makes a danger matter
+--- more, and is not one itself.
 Core.ESCAPE_W, Core.LOW_W, Core.FAST_W = 20, 4, 8
-function Core.Urgency(h, loss)
+function Core.Urgency(h, loss, threat)
 	return Core.ESCAPE_W * (1 + Core.LOW_W * (1 - max(0, min(1, h))) + Core.FAST_W * max(0, loss or 0))
+		* max(0, min(1, threat or 1))
 end
 
 --- The wound a hostile in sight is expected to give: it wants to harm the Body, so how much it could is what it likely
@@ -427,10 +430,10 @@ function Core.Health(hp, maxHp, rate, dt) return min(maxHp, hp + rate * dt) end
 
 -- The Body's own mind -------------------------------------------------------------------------------------------------
 
---- Who this Body is: how much it explores, how fast it learns, and how many enemies it expects are out there unseen
+--- Who this Body is: how fast it learns, and how many enemies it expects are out there unseen
 --- (Wary, Core.Unseen) before it has met any.
 function Core.NewTraits(rng)
-	return { Curiosity = rng(0.4, 1.6), Memory = rng(0.15, 0.45), Wary = rng(0.25, 1) }
+	return { Memory = rng(0.15, 0.45), Wary = rng(0.25, 1) }
 end
 
 --- A Body's sensors, which are all it knows of seeing, its own and anything else's:
@@ -641,27 +644,35 @@ function Core.Unseen(ends, wary, near)
 end
 
 
---- What the mind chooses: how much each priority weighs now (Core.PRIORITIES; weights summing to 1), from x (the
---- Body's own context) and danger (the danger it stands in times how much escape weighs, Act.Escape). Returns the
---- weights and what each priority was worth.
-function Core.Priorities(mind, m, x, danger, traits, queue)
-	local curious = traits and traits.Curiosity or 1
+--- What pursuing key (a need or an output) is worth in context x: the net change the Judge has rated it bringing,
+--- Boredom's pull toward change (stagnant) or away from it (on fire), less the harm it is expected to bring.
+function Core.Worth(mind, key, x, boredom)
+	local verdict, change, harm = Core.Predict(mind, key, x)
+	return WANT_W * Core.Sum(verdict) + BORED_W * (2 * boredom - 1) * change - Core.LIFE_W * max(0, harm)
+end
+
+--- The name of what holds most of its attention w: a priority, or "content" for the attention none of them holds.
+function Core.Leading(w)
+	local top, name = 1, "content"
+	for k = 1, #w do top = top - w[k] end
+	for k = 1, #w do
+		if w[k] > top then top, name = w[k], Core.PRIORITIES[k] end
+	end
+	return name
+end
+
+--- What the mind chooses: how much each priority weighs now (Core.PRIORITIES; weights summing to at most 1, all 0 when
+--- nothing is worth wanting), from x (the Body's own context) and danger (the danger it stands in times how much escape
+--- weighs, Act.Escape). Returns the weights and what each priority was worth.
+function Core.Priorities(mind, m, x, danger, queue)
 	local feared = 0
 	for i = 1, #x do feared = feared + (mind.Danger[i] or 0) * x[i] end
 	-- Every need is offered fairly, at what it has learned to bring in situations like this: the others the Judge's
 	-- verdict and the change, less the harm pursuing them brought (LIFE_W, as for survival). In danger they are worth
 	-- little once they have cost it, and it leans on survival because that is the better deal.
-	local v, hope = {}, {}
-	for k, p in ipairs(Core.PRIORITIES) do
-		if k == 1 then
-			v[k] = (danger or 0) + Core.LIFE_W * max(0, feared)
-			hope[k] = v[k]
-		else
-			local key = "p:" .. p
-			local verdict, change, harm = Core.Predict(mind, key, x)
-			v[k] = WANT_W * Core.Sum(verdict) + BORED_W * (2 * m.Boredom - 1) * change - Core.LIFE_W * max(0, harm)
-			hope[k] = v[k] + curious * EXPLORE / sqrt(1 + (mind.Count[key] or 0))
-		end
+	local v = { (danger or 0) + Core.LIFE_W * max(0, feared) }
+	for k = 2, #Core.PRIORITIES do
+		v[k] = Core.Worth(mind, "p:" .. Core.PRIORITIES[k], x, m.Boredom)
 	end
 	-- The needs it holds (queue: priority indices, front first). A need whose pull is spent is satisfied and leaves; a new
 	-- one joins at the back, the strongest first; one OVERTAKE times stronger than the need ahead of it takes its place.
@@ -684,24 +695,17 @@ function Core.Priorities(mind, m, x, danger, traits, queue)
 		end
 	end
 	-- Its attention is one whole, shared among all it holds: each need by its pull, halved for each place back. Holding
-	-- many leaves little for each.
+	-- many leaves little for each. Pulls worth less than that whole in all take only what they are worth, and the rest
+	-- is idle (Core.Fit): a faint fear with no rival stays faint, and fades as it is forgotten.
 	local w, total = {}, 0
 	for k = 1, #v do w[k] = 0 end
 	for place, k in ipairs(queue) do
 		w[k] = v[k] * 0.5 ^ (place - 1)
 		total = total + w[k]
 	end
-	if total > 0 then
-		for k = 1, #w do w[k] = w[k] / total end
-	else
-		-- Holding nothing, it tries what it hopes most of, counting a little curiosity for what it has seldom tried; with
-		-- nothing to survive, survival has nothing to offer.
-		local top = 2
-		for k = 3, #v do
-			if hope[k] > hope[top] then top = k end
-		end
-		w[top] = 1
-	end
+	-- Holding nothing, it wants nothing: every weight is 0, and the body goes by what each act is worth in itself and
+	-- costs (Core.Fit).
+	for k = 1, #w do w[k] = w[k] / max(1, total) end
 	return w, v, queue
 end
 
@@ -731,25 +735,30 @@ end
 --- grades is high by luck (noise, the mean squared change of a grade from one step to the next, Core.Sure; none, no
 --- such allowance). The cost of switching is known and counts in full, and so does being seen (Seen, 0..1: 1 less the
 --- cover where the option leaves it): cover blocks sightlines whatever it is doing, so every need pays for being seen,
---- as it pays for turning, with no lesson and no alarm. Softmax at FIT_T. Returns the index, the totals
+--- as it pays for turning, with no lesson and no alarm. It costs a hurt Body more, as a threat does (hurt, the share of
+--- full health it lacks, default 0; LOW_W more at no health left): the less life it has left, the less it can pay for
+--- being found. That more falls on the attention survival does not hold: survival counts the injury in its own cost
+--- already (Core.Urgency). Attention that no need holds weighs each option by what it is
+--- worth in itself (scores.Worth, Core.Worth). Softmax at FIT_T. Returns the index, the totals
 --- and the grades as read.
 --- Survival (the first score, negated cost) is measured from the safest option, against how far the middle option is
 --- from it: the safest 1, the middle 0, worse down to -1. A path far deadlier than the rest then does not flatten them,
 --- and danger every option shares cancels out. With no spread below the middle, the whole spread is used.
 Core.LAG_S = 2 -- a guess
-function Core.Fit(scores, w, held, rng, sure, noise)
+function Core.Fit(scores, w, held, rng, sure, noise, hurt)
 	local n = #scores
 	if n == 0 then return nil, {}, {} end
 	sure = sure or 1
-	local total, cost, rest, all = {}, {}, 0, 0
-	for k = 1, #w do
-		all = all + max(0, w[k])
-		if k > 1 then rest = rest + max(0, w[k]) end
-	end
+	-- What acting costs is charged to its whole attention, wanted for something or not. The attention no need holds
+	-- (idle) weighs each option by what it is worth in itself (scores.Worth, Core.Worth).
+	local total, cost, idle = {}, {}, 1
+	for k = 1, #w do idle = idle - w[k] end
+	idle = max(0, idle)
+	local care = 1 + (1 - w[1]) * Core.LOW_W * max(0, min(1, hurt or 0))
 	for i = 1, n do
 		local turn, switch = scores[i].Turn or 0, scores[i].Switch or 0
-		total[i] = -rest * turn / (Core.LAG_S + turn)
-		cost[i] = all * (switch / (Core.LAG_S + switch) + (scores[i].Seen or 0))
+		total[i] = -(1 - w[1]) * turn / (Core.LAG_S + turn)
+		cost[i] = switch / (Core.LAG_S + switch) + care * (scores[i].Seen or 0) - idle * (scores[i].Worth or 0)
 	end
 	for k = 1, #w do
 		if w[k] > 0 then
@@ -850,22 +859,17 @@ end
 
 --- One decision: the mind weighs the priorities, the body picks the candidate that serves them best. x: the Body's own
 --- context; held: the index of what its legs already do; sure: how sure it is of its grades (Core.Sure); noise: its
---- judging error as measured (Core.Fit). Returns the index, the weights, the totals, the grades as read.
-function Core.Decide(mind, m, x, danger, cands, held, rng, traits, queue, given, sure, noise)
-	local w = given or Core.Priorities(mind, m, x, danger, traits, queue)
+--- judging error as measured; hurt: the share of full health it lacks (Core.Fit). Returns the index, the weights, the totals, the grades as read.
+function Core.Decide(mind, m, x, danger, cands, held, rng, queue, given, sure, noise, hurt)
+	local w = given or Core.Priorities(mind, m, x, danger, queue)
 	local scores = {}
-	for i, c in ipairs(cands) do scores[i] = Core.Scores(mind, c) end
-	local i, total, read = Core.Fit(scores, w, held, rng, sure, noise)
-	return i, w, total, read
-end
-
---- After the verdict: each priority learns what putting it first brought in context x, by as much as it was put first
---- (w). Survival learns nothing here: what it is worth is the danger itself.
-function Core.Teach(mind, x, w, verdict, change, rate, span, harm)
-	for k, p in ipairs(Core.PRIORITIES) do
-		local share = (span or 1) * w[k]
-		if k > 1 and share > 1e-3 then Core.Learn(mind, "p:" .. p, x, verdict, change, rate, harm or 0, share) end
+	for i, c in ipairs(cands) do
+		scores[i] = Core.Scores(mind, c)
+		-- A word or a drop comes on top of what the legs go on doing.
+		scores[i].Worth = Core.Worth(mind, c.Key, c.X, m.Boredom) + (c.Legs and Core.Worth(mind, c.Legs.Key, c.Legs.X, m.Boredom) or 0)
 	end
+	local i, total, read = Core.Fit(scores, w, held, rng, sure, noise, hurt)
+	return i, w, total, read
 end
 
 -- Moves the harm expected of key in context x by rate x err: DANGER_SHARE of it through the row common to all outputs,
@@ -879,6 +883,25 @@ local function HarmStep(mind, key, x, err, rate)
 	for i = 1, #x do
 		own[i] = (own[i] or 0) + (1 - share) * k * x[i]
 		common[i] = (common[i] or 0) + share * k * x[i]
+	end
+end
+
+--- After the verdict: each priority learns what putting it first brought in context x, by as much as it was put first
+--- (w). Survival learns nothing here: what it is worth is the danger itself.
+function Core.Teach(mind, x, w, verdict, change, rate, span, harm)
+	for k, p in ipairs(Core.PRIORITIES) do
+		local share = (span or 1) * w[k]
+		if k > 1 and share > 1e-3 then Core.Learn(mind, "p:" .. p, x, verdict, change, rate, harm or 0, share) end
+	end
+	-- Attention given to no need rests on all of them alike: a quiet moment teaches each that no harm came.
+	local idle = 1
+	for k = 1, #w do idle = idle - w[k] end
+	if idle > 1e-3 and (harm or 0) <= 0 then
+		for k = 2, #Core.PRIORITIES do
+			local key = "p:" .. Core.PRIORITIES[k]
+			local _, _, expected = Core.Predict(mind, key, x)
+			HarmStep(mind, key, x, -expected, (rate or 0.3) * (span or 1) * idle)
+		end
 	end
 end
 

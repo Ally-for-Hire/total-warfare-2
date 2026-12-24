@@ -593,11 +593,10 @@ end
 --- changed at its acceleration, so turning back costs most), then the way there. A wound means it has been found: where
 --- it stands it is found while any wound is remembered (Core.Recall), however covered it thinks it is. A place is judged where the option says how covered and open it is (a spot, a way); anything else leaves it
 --- where it is. Wounded with no enemy known, it is taken to be seen from everywhere: only the ways out tell places apart.
---- With no enemy known, no wound remembered and no injury carried there is nothing to escape, and escape weighs nothing.
+--- With no enemy known and no wound remembered there is nothing to escape, and escape weighs nothing.
 --- How urgent it is scales with how surely it believes something threatens it: the summed weight of its guesses (at
---- most 1), its newest wound as remembered, so a faint memory far off barely moves it, or the injury it still carries
---- (the share of its health it lacks): the memory of a wound fades over unharmed steps, the wound itself only as it
---- heals. Each remembered wound counts by the share of the life it took (Core.WoundShare), and each hostile in sight by
+--- most 1) or its newest wound as remembered, so a faint memory far off barely moves it. The injury it still carries
+--- multiplies that (Core.Urgency): the more hurt, the more a threat matters, but an injury alone is no threat. Each remembered wound counts by the share of the life it took (Core.WoundShare), and each hostile in sight by
 --- the wound it is expected to give (Core.Foreseen), before it has given any, for as long as it remembers seeing it.
 --- ESCAPE_S is a guess.
 local ARRIVED = 40 -- as close as a precision move gets to a spot
@@ -626,7 +625,6 @@ function Act.Escape(me, cands)
 		loss = loss + (r[1].Share or (r[1].Damage or 0) / 100) * r[2]
 	end
 	local health = me:Health() / me:GetMaxHealth()
-	local injury = 1 - math.max(0, math.min(1, health))
 	-- A hostile is a wound to come: what it can do, it wants to (Core.Foreseen). One it sees is remembered where it was,
 	-- and counts for as long as it is remembered (Core.Recall), out of sight or not.
 	local foreseen = 0
@@ -646,14 +644,14 @@ function Act.Escape(me, cands)
 		end
 	end
 	loss = loss + foreseen
-	if not known and wounded <= 0 and injury <= 0 and foreseen <= 0 then
+	if not known and wounded <= 0 and foreseen <= 0 then
 		for _, c in ipairs(cands) do c.Escape = 0 end
 		me.Urgency, me.Danger = 0, 0
 		return
 	end
 	local belief = 0
 	for _, g in ipairs(Guessed(me, CurTime())) do belief = belief + g.W end
-	local urgency = Core.Urgency(health, loss) * math.min(1, math.max(belief, wounded, injury, foreseen))
+	local urgency = Core.Urgency(health, loss, math.max(belief, wounded, foreseen))
 	me.Urgency = urgency
 	local here = Core.Endangered(math.max(known and exposure or 1, wounded), company, own[C.routes], true)
 	me.Danger = urgency * Core.EscapeCost(here, here, 0, ESCAPE_S)

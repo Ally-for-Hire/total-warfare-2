@@ -71,12 +71,15 @@ do
 end
 
 -- 3. Boredom is steered toward the middle: stagnant, it wants change; on fire, it wants stillness. It costs nothing.
---    The mind learns that exploring brings change and resting none; the body walks or stands to serve whichever leads.
+--    The mind learns that exploring brings change and resting none, and that walking brings some and staying none; the
+--    body walks or stands to serve whichever leads.
 do
 	local mind = Core.NewMind(Core.Rng(12))
 	for _ = 1, 30 do
 		for _, p in ipairs({ "socialize", "explore", "tinker" }) do Core.Learn(mind, "p:" .. p, x0, { 0 }, 0.8, 0.3) end
 		Core.Learn(mind, "p:rest", x0, { 0 }, 0, 0.3)
+		Core.Learn(mind, "walk_to:spot", x0, { 0 }, 0.3, 0.3)
+		Core.Learn(mind, "stay", x0, { 0 }, 0, 0.3)
 	end
 	local function Walks(boredom)
 		local mm, r, n = Core.NewMeters(), Core.Rng(4), 0
@@ -178,7 +181,7 @@ local function Pick(mind, m, cands, r, traits, company)
 		c.Still = STILL[c.Key] and 1 or c.Key:find("^run") and 0 or 0.5
 		c.Social = SOCIAL[c.Key] and 0.5 + 0.5 * (company or 0) or 0
 	end
-	local i, w = Core.Decide(mind, m, cands[1].X, 0, cands, nil, r, traits)
+	local i, w = Core.Decide(mind, m, cands[1].X, 0, cands, nil, r)
 	return i, w
 end
 
@@ -867,7 +870,7 @@ do
 	local r, n = Core.Rng(2), 0
 	for _ = 1, 1000 do
 		local cands = { { Key = "stay", X = x, Escape = 0, Social = 0 }, { Key = "voice", X = x, Escape = 0.3, Social = 1 } }
-		if Core.Decide(mind, m, x, 5, cands, nil, r, nil, nil, { 0, 1, 0, 0, 0 }) == 2 then n = n + 1 end
+		if Core.Decide(mind, m, x, 5, cands, nil, r, nil, { 0, 1, 0, 0, 0 }) == 2 then n = n + 1 end
 	end
 	local fresh = Core.Priorities(mind, m, x, 5)
 	check(n == 1000 and fresh[1] > 0.9, "between thoughts the body acts on the mind's last priorities",
@@ -1159,6 +1162,96 @@ do
 		"a fall costs what a player's does, weighed against the life left",
 		("unhurt up to %.0f u; landing at 500 u/s: %d hp, at 900: %d hp; a 100 u drop costs %.2f of its life, a 300 u drop %.2f when healthy, %.2f at 10 hp"):format(
 			h, soft, hard, short, healthy, dying))
+end
+
+do
+	-- Wanting nothing is no need at all: minds that know what their needs bring want nothing on fire and company when
+	-- stagnant. A body that wants nothing keeps on, slips out of sight where that is worth what a switch costs, and leaves
+	-- off what is worth less than nothing. Hurt until nothing is worth it, quiet time makes it forget, and it wants again.
+	local x = {}
+	for k = 1, #Core.CONTEXT do x[k] = 0 end
+	x[1] = 1
+	local brings, m = { 0.6, 0.35, 0.3, 0.05 }, Core.NewMeters()
+	local content, stagnant, back = 0, 0, 0
+	local function Held(mind)
+		local sum = 0
+		for _, v in ipairs((Core.Priorities(mind, m, x, 0))) do sum = sum + v end
+		return sum
+	end
+	for seed = 1, 200 do
+		local mind = Core.NewMind(Core.Rng(seed))
+		for k = 1, 4 do
+			for _ = 1, 15 do Core.Learn(mind, "p:" .. Core.PRIORITIES[k + 1], x, { 0 }, brings[k], 0.3, 0) end
+		end
+		m.Boredom = 0
+		content = content + (Core.Leading(Core.Priorities(mind, m, x, 0)) == "content" and 1 or 0)
+		m.Boredom = 1
+		stagnant = stagnant + Core.Priorities(mind, m, x, 0)[2] / 200
+		for _ = 1, 6 do Core.Teach(mind, x, { 0, 0.25, 0.25, 0.25, 0.25 }, { 0 }, 0.3, 0.3, 1, 0.5) end
+		local hurt = Held(mind)
+		for _ = 1, 40 do Core.Teach(mind, x, Core.Priorities(mind, m, x, 0), { 0 }, 0.3, 0.3, 1, 0) end
+		if hurt == 0 and Held(mind) > 0.5 then back = back + 1 end
+	end
+	local none = { 0, 0, 0, 0, 0 }
+	local r, kept, hid, settled = Core.Rng(3), 0, 0, 0
+	for _ = 1, 1000 do
+		local same = { 0, 0, 0, 0, 0, Switch = 0.5, Seen = 0.5 }
+		if Core.Fit({ { 0, 0, 0, 0, 0, Seen = 0.5 }, same, same }, none, 1, r) == 1 then kept = kept + 1 end
+		if Core.Fit({ { 0, 0, 0, 0, 0, Seen = 0.9 }, { 0, 0, 0, 0, 0, Switch = 0.5, Seen = 0 } }, none, 1, r) == 2 then hid = hid + 1 end
+		if Core.Fit({ { 0, 0, 0, 0, 0, Worth = -0.6 }, { 0, 0, 0, 0, 0, Worth = 0, Switch = 0.5 } }, none, 1, r) == 2 then settled = settled + 1 end
+	end
+	check(content == 200 and stagnant > 0.5 and back == 200 and kept > 900 and hid > 900 and settled > 900,
+		"wanting nothing is no need at all, and quiet time brings wants back",
+		("content on fire %d of 200, company's share when stagnant %.2f, wants again after being hurt out of them %d of 200; wanting nothing: keeps on %d of 1000, takes cover when in plain view %d, leaves off what is worth less than nothing %d"):format(
+			content, stagnant, back, kept, hid, settled))
+end
+
+do
+	-- Fear goes when what it feared has gone. An injury makes a threat matter more and is no threat itself; a lesson that
+	-- has all but faded holds next to none of its attention, though nothing else pulls (on fire); a real danger holds it all.
+	local x = {}
+	for k = 1, #Core.CONTEXT do x[k] = 0 end
+	x[1] = 1
+	local m = Core.NewMeters()
+	m.Boredom = 0
+	local fresh, faded, hunted, label = 0, 0, 0, 0
+	for seed = 1, 200 do
+		local mind = Core.NewMind(Core.Rng(seed))
+		for k = 2, #Core.PRIORITIES do mind.W["p:" .. Core.PRIORITIES[k]][2][1] = 0.3 end
+		Core.Hurt(mind, "run:way", x, 0.1)
+		fresh = fresh + Core.Priorities(mind, m, x, 0)[1] / 200
+		for _ = 1, 120 do Core.Learn(mind, "run:way", x, { 0 }, 0.2, 0.3, 0, 0.125) end
+		local w = Core.Priorities(mind, m, x, 0)
+		faded, label = faded + w[1] / 200, label + (Core.Leading(w) == "content" and 1 or 0)
+		hunted = hunted + Core.Priorities(mind, m, x, Core.Urgency(0.5, 0, 1) * 0.06 * 3)[1] / 200
+	end
+	check(Core.Urgency(0.3, 0, 0) == 0 and Core.Urgency(0.3, 0, 1) > Core.Urgency(1, 0, 1) and fresh > 0.4 and faded < 0.05
+			and label == 200 and hunted > 0.99,
+		"fear fades with what it feared: an injury is no threat, and a faint lesson holds little attention",
+		("escape weighs %.0f at 30 hp with nothing threatening, %.0f threatened (%.0f unhurt); survival holds %.2f just after a wound, %.3f after 120 quiet steps (content %d of 200), %.2f in danger"):format(
+			Core.Urgency(0.3, 0, 0), Core.Urgency(0.3, 0, 1), Core.Urgency(1, 0, 1), fresh, faded, label, hunted))
+end
+
+do
+	-- A hurt Body is more cautious, with no alarm: the worse it is hurt, the more often it takes the less seen of two
+	-- places over better company, evenly more as its health falls. What it wants still counts, and where both places are
+	-- as seen the injury changes nothing. Holding all its attention, survival counts the injury itself, once.
+	local r = Core.Rng(11)
+	local function Hides(w, hurt, seen)
+		local open, dark, n = { 0, 1, 0, 0, 0, Seen = seen }, { -0.5, 0, 0, 0, 0, Seen = 0.1 }, 0
+		for _ = 1, 4000 do if Core.Fit({ open, dark }, w, nil, r, 1, nil, hurt) == 2 then n = n + 1 end end
+		return n / 4000
+	end
+	local calm, share, rising = { 0, 0.5, 0, 0, 0 }, {}, true
+	for k = 0, 4 do share[k] = Hides(calm, k / 5, 0.4) end
+	for k = 1, 4 do rising = rising and share[k] >= share[k - 1] end
+	local same, sameHurt = Hides(calm, 0, 0.1), Hides(calm, 0.8, 0.1)
+	local flee, fleeHurt = Hides({ 1, 0, 0, 0, 0 }, 0, 0.4), Hides({ 1, 0, 0, 0, 0 }, 0.8, 0.4)
+	check(rising and share[0] < 0.25 and share[4] > 0.75 and math.abs(same - sameHurt) < 0.03
+			and math.abs(flee - fleeHurt) < 0.03,
+		"the worse it is hurt the more cover is worth to it, by value and with no alarm",
+		("takes the hidden place over company in the open: %.2f unhurt, %.2f, %.2f, %.2f, %.2f at 20 hp; both as hidden %.2f and %.2f; all survival %.2f and %.2f"):format(
+			share[0], share[1], share[2], share[3], share[4], same, sameHurt, flee, fleeHurt))
 end
 
 print(fails == 0 and "ALL PASS" or (fails .. " FAILED"))

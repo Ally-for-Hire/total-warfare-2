@@ -240,11 +240,11 @@ function ENT:Step(now)
 	local own = Act.Context(self)
 	Core.EVENTS = TW2.CV.Events:GetInt()
 	self.Needs = self.Needs or {}
-	if thinking then self.Directive.W = Core.Priorities(mind, m, own, self.Danger or 0, self.Traits, self.Needs) end
+	if thinking then self.Directive.W = Core.Priorities(mind, m, own, self.Danger or 0, self.Needs) end
 	local judging = self.Judging or {}
 	self.Judging = judging
-	local i, w, total, read = Core.Decide(mind, m, own, self.Danger or 0, options, held, self.Rng, self.Traits,
-		self.Needs, self.Directive.W, Core.Sure(judging), judging.Noise)
+	local i, w, total, read = Core.Decide(mind, m, own, self.Danger or 0, options, held, self.Rng,
+		self.Needs, self.Directive.W, Core.Sure(judging), judging.Noise, 1 - self:Health() / self:GetMaxHealth())
 	-- How well it judges (Core.Sure): how spread its grades are, and how much the grade of what it holds changed since
 	-- the last step while its mind did not think again.
 	if #read > 1 then
@@ -270,16 +270,15 @@ function ENT:Step(now)
 	local outputs = {}
 	if legs and (legs.Key == "stay" or self.Legs) then outputs[#outputs + 1] = legs end
 	if once then outputs[#outputs + 1] = once end
-	local top = 1
-	for k = 2, #w do if w[k] > w[top] then top = k end end
+	local leading = Core.Leading(w)
 	rec.Own, rec.Priority = own, w
 	-- Remember this step and why: kept or switched (and what tripped it), the choice and the situation it was made in.
 	-- It is its one memory (Core.Push): what falls off the end is forgotten, with everything lived through in it.
-	Core.Push(self.Steps, { At = now, Held = keep, Why = Core.PRIORITIES[top], Key = c and c.Key, X = c and c.X },
+	Core.Push(self.Steps, { At = now, Held = keep, Why = leading, Key = c and c.Key, X = c and c.X },
 		TW2.CV.StepMemory:GetInt())
 	rec.Key, rec.Outputs = self.Legs and self.Legs.Key or "stay", outputs
 	self.Rec, self.Urgent = rec, nil
-	self.Doing = Core.PRIORITIES[top] .. ": " .. (self.Legs and self.Legs.Key or "stay")
+	self.Doing = leading .. ": " .. (self.Legs and self.Legs.Key or "stay")
 	self.StepFrom = nil
 	if self.Legs then
 		self.StepFrom = { At = now, Pos = self:GetPos(), Switched = not keep and once == nil,
