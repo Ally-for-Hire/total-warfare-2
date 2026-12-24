@@ -2,5 +2,5 @@
 	"title": "Total Warfare 2",
 	"type": "npc",
 	"tags": ["fun", "roleplay"],
-	"ignore": ["dev/*", "*.md", ".git*"]
+	"ignore": ["dev/*", "docs/*", "*.md", "LICENSE", ".git*"]
 }
