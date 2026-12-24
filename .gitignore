@@ -1,0 +1,11 @@
+# Local code index
+.codegraph/
+
+# Secrets and local settings
+.env
+.env.*
+*.key
+*.pem
+
+# Logs
+*.log
